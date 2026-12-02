@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block content %}
+<section class="auth-layout">
+  <div class="auth-intro"><div class="eyebrow">Welcome back</div><h1>Your next journey is waiting.</h1><p>Log in to manage bookings, payments, and your RoadReady account.</p><div class="auth-decoration">↗</div></div>
+  <div class="auth-card"><div class="card-heading"><span class="section-kicker">Account access</span><h2>Log in</h2><p>Use your RoadReady credentials to continue.</p></div>
+    <form method="post" class="form-stack">
+      <label>Email address<input type="email" name="email" placeholder="you@example.com" required autofocus></label>
+      <label>Password<input type="password" name="password" placeholder="Your password" required></label>
+      <button class="button primary full-width" type="submit">Continue <span>→</span></button>
+    </form>
+    {% if vulnerable_login %}<div class="lab-callout"><span>⚠</span><div><strong>Security lab mode</strong><p>This demo intentionally contains a vulnerable login query for the SQL injection lesson. Set <code>VULNERABLE_LOGIN=false</code> to apply the fix.</p></div></div>{% endif %}
+    <p class="form-foot">New to RoadReady? <a href="{{ url_for('register') }}">Create an account</a></p>
+  </div>
+</section>
+{% endblock %}

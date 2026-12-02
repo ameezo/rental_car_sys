@@ -1,0 +1,4 @@
+services:
+  web:
+    environment:
+      VULNERABLE_LOGIN: "false"

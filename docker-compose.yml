@@ -1,0 +1,55 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: car-rental-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: car_rental
+      POSTGRES_USER: car_rental
+      POSTGRES_PASSWORD: car_rental_dev_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U car_rental -d car_rental"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - rental_net
+
+  web:
+    build: .
+    container_name: car-rental-web
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://car_rental:car_rental_dev_password@db:5432/car_rental
+      SECRET_KEY: change-this-development-secret
+      VULNERABLE_LOGIN: "true"
+      FLASK_DEBUG: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "5001:5001"
+    networks:
+      - rental_net
+
+  # This named tunnel connector is attached to rental_net and reaches the web
+  # service by its Compose DNS name. The token is read from .env and is not
+  # committed to the project.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: car-rental-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:?Set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    depends_on:
+      - web
+    networks:
+      - rental_net
+
+volumes:
+  postgres_data:
+
+networks:
+  rental_net:
+    name: car_rental_network

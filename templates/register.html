@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Create account{% endblock %}
+{% block content %}
+<section class="auth-layout">
+  <div class="auth-intro"><div class="eyebrow">Make it yours</div><h1>A smoother way to rent.</h1><p>Create a customer account, then choose a vehicle that fits your next trip.</p><div class="auth-stat"><strong>5</strong><span>vehicles ready across Jordan</span></div></div>
+  <div class="auth-card"><div class="card-heading"><span class="section-kicker">New customer</span><h2>Create account</h2><p>It only takes a minute.</p></div>
+    <form method="post" class="form-stack">
+      <label>Full name<input type="text" name="full_name" placeholder="Your full name" required></label>
+      <label>Email address<input type="email" name="email" placeholder="you@example.com" required></label>
+      <label>Password<input type="password" name="password" placeholder="At least 8 characters" minlength="8" required></label>
+      <button class="button primary full-width" type="submit">Create account <span>→</span></button>
+    </form>
+    <p class="form-foot">Already registered? <a href="{{ url_for('login') }}">Log in</a></p>
+  </div>
+</section>
+{% endblock %}

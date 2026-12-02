@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Payment{% endblock %}
+{% block content %}
+<section class="form-page narrow"><a class="back-link" href="{{ url_for('dashboard') }}">← Back to dashboard</a><div class="auth-card payment-card"><div class="payment-icon">◈</div><div class="card-heading"><span class="section-kicker">Demo payment ledger</span><h1>Complete payment</h1><p>Booking #{{ booking.id }} · {{ booking.make }} {{ booking.model }}</p></div><div class="payment-summary"><span>Amount due</span><strong>{{ '%.2f'|format(remaining) }} JD</strong></div>{% if remaining > 0 %}<form method="post" class="form-stack"><label>Payment method<select name="method"><option value="card">Card ending in 4242</option><option value="cash">Cash at branch</option><option value="wallet">Digital wallet</option></select></label><button class="button primary full-width" type="submit">Record demo payment <span>→</span></button></form>{% else %}<div class="success-box">✓ This booking is fully paid.</div>{% endif %}<p class="tiny-note">No real payment is processed in this teaching project.</p></div></section>
+{% endblock %}

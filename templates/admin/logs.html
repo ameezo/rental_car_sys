@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Audit logs{% endblock %}
+{% block content %}
+<section class="page-heading"><div><a class="back-link" href="{{ url_for('admin_dashboard') }}">← Admin control center</a><span class="section-kicker">Administration</span><h1>Audit trail.</h1><p>Recent actions recorded by the application.</p></div></section><section class="panel table-panel"><div class="panel-heading"><div><span class="section-kicker">Last 100 events</span><h2>System logs</h2></div></div><div class="table-scroll"><table><thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Details</th></tr></thead><tbody>{% for log in logs %}<tr><td>{{ log.created_at.strftime('%d %b %H:%M') }}</td><td>{{ log.actor_name }}</td><td><span class="role-chip">{{ log.action }}</span></td><td>{{ log.details or '—' }}</td></tr>{% else %}<tr><td colspan="4" class="empty-table">No audit events yet.</td></tr>{% endfor %}</tbody></table></div></section>
+{% endblock %}

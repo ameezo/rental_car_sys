@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Simple car rental management{% endblock %}
+{% block content %}
+<section class="hero landing-hero">
+  <div class="hero-copy">
+    <div class="eyebrow"><span class="pulse-dot"></span> The clear way to move</div>
+    <h1>Every trip starts with a <em>better</em> booking.</h1>
+    <p class="hero-lead">RoadReady gives customers a calm place to choose a car, manage a booking, and keep track of every payment.</p>
+    <div class="hero-actions"><a class="button primary" href="{{ url_for('register') }}">Start a booking <span>↗</span></a><a class="text-link" href="{{ url_for('login') }}">I already have an account →</a></div>
+  </div>
+  <div class="hero-card">
+    <div class="hero-card-top"><span>YOUR NEXT TRIP</span><span class="status-pill">Ready to go</span></div>
+    <div class="route"><div class="route-point"><span class="route-dot teal"></span><div><small>Pick-up</small><strong>Amman Downtown</strong></div></div><div class="route-line"></div><div class="route-point"><span class="route-dot orange"></span><div><small>Return</small><strong>Aqaba Branch</strong></div></div></div>
+    <div class="mini-car"><div class="mini-car-shape"><span></span></div><div><strong>Toyota Corolla</strong><small>Economy · 2024</small></div><b>28 JD <small>/ day</small></b></div>
+  </div>
+</section>
+<section class="feature-strip">
+  <div><span class="feature-icon">01</span><div><strong>Choose with confidence</strong><p>See rates, locations, and live vehicle status in one view.</p></div></div>
+  <div><span class="feature-icon">02</span><div><strong>Stay in control</strong><p>Cancel, pay, and review your rental history from your dashboard.</p></div></div>
+  <div><span class="feature-icon">03</span><div><strong>Built to be discussed</strong><p>A compact security lab makes good classroom demonstrations.</p></div></div>
+</section>
+{% endblock %}

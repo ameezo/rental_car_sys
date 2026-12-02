@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Security lab{% endblock %}
+{% block content %}
+<section class="page-heading"><div><span class="section-kicker">Teaching view</span><h1>Security lab notes.</h1><p>This page connects the working feature to the security discussion.</p></div><span class="status-pill orange">Login lab active</span></section>
+<section class="lab-grid"><article class="panel lab-panel"><span class="lab-number">01</span><h2>The intentional weakness</h2><p>When <code>VULNERABLE_LOGIN=true</code>, the login route builds its SQL statement by inserting form input directly into the query. That lets a specially crafted email change the meaning of the WHERE clause.</p><pre><code>WHERE email = '{{ '{{' }}email{{ '}}' }}'
+AND password_hash = '{{ '{{' }}password{{ '}}' }}'</code></pre><p class="muted">Classroom demonstration payload: <code>admin' --</code> in the email field. Use only inside this local lab.</p></article><article class="panel lab-panel secure"><span class="lab-number">02</span><h2>The quick fix</h2><p>Set the environment flag to false. The same route then uses a parameterized query and verifies the stored password hash with Werkzeug.</p><pre><code>docker compose run --rm \
+  -e VULNERABLE_LOGIN=false web</code></pre><p class="muted">In the safer branch, input is data, not executable SQL.</p></article></section>
+{% endblock %}
