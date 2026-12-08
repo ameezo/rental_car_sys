@@ -103,9 +103,9 @@ def initialize_database():
 
 def seed_data():
     users = [
-        ("System Administrator", "admin@roadready.local", "Admin123!", "admin"),
-        ("Lina Haddad", "lina@example.com", "Customer123!", "customer"),
-        ("Omar Saleh", "omar@example.com", "Customer123!", "customer"),
+        ("System Administrator", "admin@security.com", "admin123", "admin"),
+        ("Lina Haddad", "lina@security.com", "lina123", "customer"),
+        ("Rayan Saleh", "rayan@security.com", "rayan123", "customer"),
     ]
     for full_name, email, password, role in users:
         execute(
