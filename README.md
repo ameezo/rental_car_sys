@@ -98,7 +98,7 @@ The database lives in the named volume `postgres_data`, mounted at `/var/lib/pos
 
 ## Deploy through Cloudflare Tunnel
 
-Use the production override on the server. It requires secrets, enables HTTPS cookies, starts the tunnel and skips demo accounts on new databases. Gunicorn serves the app on port 5001. PostgreSQL has no published host port.
+Use the standalone production Compose file on the server. It requires secrets, enables HTTPS cookies, starts the tunnel and skips demo accounts on new databases. Gunicorn serves the app on port 5001. PostgreSQL has no published host port.
 
 ### Prepare the server
 
@@ -106,32 +106,26 @@ Use the production override on the server. It requires secrets, enables HTTPS co
 2. Pull the reviewed commit with `git pull --ff-only`. For a new configuration, copy `.env.example` to `.env`. Preserve any existing `.env` and edit it in place.
 3. Set a private `SECRET_KEY` and `POSTGRES_PASSWORD`. Generate each separately with `openssl rand -hex 32`. For an existing database, use the password of the existing role. To rotate it, run `\password car_rental` inside psql and update `.env` to match. An environment change alone cannot reset an existing database role.
 4. [Rotate any previously shared tunnel token and disconnect old replicas](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/remote-tunnel-permissions/#rotate-a-compromised-token). Put the replacement in `CLOUDFLARE_TUNNEL_TOKEN`. Set the Cloudflare public hostname service to `http://web:5001`.
-5. Keep the override active for every server command. On a Linux server, add this line to the server's `.env` so it also applies in future shells.
-
-```dotenv
-COMPOSE_FILE=docker-compose.yml:docker-compose.production.yml
-```
-
 ### Start the application before opening the tunnel
 
 ```sh
-docker compose config --services
-docker compose up -d --build db web
-docker compose logs --tail=20 web
+docker compose -f docker-compose.production.yml config --services
+docker compose -f docker-compose.production.yml up -d --build db web
+docker compose -f docker-compose.production.yml logs --tail=20 web
 ```
 
 The service list must include `cloudflared`. Once the web workers start, create a private administrator account if needed. The command prompts for an unused email and a password of at least 12 characters.
 
 ```sh
-docker compose exec web flask --app app create-admin
+docker compose -f docker-compose.production.yml exec web flask --app app create-admin
 ```
 
 On an existing volume, review the accounts locally with psql before starting the tunnel. Suspend any old demo accounts, including administrators with published passwords. Turning off demo seeding preserves all existing accounts.
 
 ```sh
-docker compose up -d cloudflared
-docker compose ps
-docker compose logs --tail=20 cloudflared
+docker compose -f docker-compose.production.yml up -d cloudflared
+docker compose -f docker-compose.production.yml ps
+docker compose -f docker-compose.production.yml logs --tail=20 cloudflared
 ```
 
-Log in through the HTTPS hostname. For later code updates with the production configuration in place, use `docker compose up -d --build`.
+Log in through the HTTPS hostname. For later code updates use `docker compose -f docker-compose.production.yml up -d --build`.
