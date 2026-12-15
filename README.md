@@ -7,11 +7,12 @@ RoadReady is a Software Security course project built with Flask, PostgreSQL 16 
 Install Docker with Compose, then run these commands from the repository root.
 
 ```sh
+sh setup-env.sh
 docker compose up -d --build
 docker compose ps
 ```
 
-Open [RoadReady](http://127.0.0.1:5001). The default setup binds the website to this computer. It starts only `web` and `db`. You can run it without a tunnel or an environment file.
+Open [RoadReady](http://127.0.0.1:5001). The default setup binds the website to this computer. It starts only `web` and `db`. The setup script fills missing settings in .env and generates passwords locally.
 
 | Task | Command |
 | --- | --- |
@@ -23,17 +24,17 @@ Open [RoadReady](http://127.0.0.1:5001). The default setup binds the website to 
 
 The Dockerfile copies the application into the image at build time. Restarting an old container runs the old copy. Rebuilding the web image leaves the PostgreSQL volume in place.
 
-## Local demo accounts
+## Initial accounts
 
-A new local database starts with five cars and these three accounts. The passwords below are for local demonstrations only.
+The web service creates missing accounts on every startup. Open the private `.env` file to see each login.
 
-| Role | Name | Email | Password |
-| --- | --- | --- | --- |
-| Administrator | System Administrator | `admin@security.com` | `admin123` |
-| Customer | Lina Haddad | `lina@security.com` | `lina123` |
-| Customer | Rayan Saleh | `rayan@security.com` | `rayan123` |
+| Role | Email setting | Password setting |
+| --- | --- | --- |
+| Administrator | ADMIN_EMAIL | ADMIN_PASSWORD |
+| Customer | CUSTOMER1_EMAIL | CUSTOMER1_PASSWORD |
+| Customer | CUSTOMER2_EMAIL | CUSTOMER2_PASSWORD |
 
-An existing database keeps its accounts, passwords, bookings and fleet. Restarting the site does not restore deleted vehicles or reset passwords.
+Existing email addresses retain their database passwords, roles and status. Set the initial values before starting a new database. Five sample cars are added when the fleet table is created.
 
 ## Customer walkthrough
 
@@ -75,7 +76,7 @@ Log in and select **Admin**. The control center shows user and car counts, activ
 ## Inspect the database
 
 ```sh
-docker compose exec db psql -U car_rental -d car_rental
+docker compose exec db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
 ```
 
 In psql, run the commands below one at a time. The last query shows recent reservations without displaying personal information or password hashes.
@@ -98,34 +99,19 @@ The database lives in the named volume `postgres_data`, mounted at `/var/lib/pos
 
 ## Deploy through Cloudflare Tunnel
 
-Use the standalone production Compose file on the server. It requires secrets, enables HTTPS cookies, starts the tunnel and skips demo accounts on new databases. Gunicorn serves the app on port 5001. PostgreSQL has no published host port.
-
-### Prepare the server
-
-1. On a new server, clone the repository and enter its directory. On an existing server, keep the current checkout and volume. Back up the database and stop the old tunnel before updating the app.
-2. Pull the reviewed commit with `git pull --ff-only`. For a new configuration, copy `.env.example` to `.env`. Preserve any existing `.env` and edit it in place.
-3. Set a private `SECRET_KEY` and `POSTGRES_PASSWORD`. Generate each separately with `openssl rand -hex 32`. For an existing database, use the password of the existing role. To rotate it, run `\password car_rental` inside psql and update `.env` to match. An environment change alone cannot reset an existing database role.
-4. [Rotate any previously shared tunnel token and disconnect old replicas](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/remote-tunnel-permissions/#rotate-a-compromised-token). Put the replacement in `CLOUDFLARE_TUNNEL_TOKEN`. Set the Cloudflare public hostname service to `http://web:5001`.
-### Start the application before opening the tunnel
+Run these commands in the server checkout. For an existing PostgreSQL volume, keep its current database name, username and password in .env. The setup script generates any missing passwords, removes the old COMPOSE_FILE setting, enables the tunnel and sets HTTPS cookies.
 
 ```sh
-docker compose -f docker-compose.production.yml config --services
-docker compose -f docker-compose.production.yml up -d --build db web
-docker compose -f docker-compose.production.yml logs --tail=20 web
+git pull --ff-only
+sh setup-env.sh --server
+nano .env
 ```
 
-The service list must include `cloudflared`. Once the web workers start, create a private administrator account if needed. The command prompts for an unused email and a password of at least 12 characters.
+Set CLOUDFLARE_TUNNEL_TOKEN to the current private token and check the account settings. Configure the public hostname to forward to `http://web:5001`. Then run the single Compose file.
 
 ```sh
-docker compose -f docker-compose.production.yml exec web flask --app app create-admin
+docker compose up -d --build
+docker compose ps
 ```
 
-On an existing volume, review the accounts locally with psql before starting the tunnel. Suspend any old demo accounts, including administrators with published passwords. Turning off demo seeding preserves all existing accounts.
-
-```sh
-docker compose -f docker-compose.production.yml up -d cloudflared
-docker compose -f docker-compose.production.yml ps
-docker compose -f docker-compose.production.yml logs --tail=20 cloudflared
-```
-
-Log in through the HTTPS hostname. For later code updates use `docker compose -f docker-compose.production.yml up -d --build`.
+Sign in through HTTPS using ADMIN_EMAIL and ADMIN_PASSWORD for a new database. To add another administrator later, run `docker compose exec web flask --app app create-admin`.

@@ -4,13 +4,13 @@ services:
     container_name: car-rental-db
     restart: unless-stopped
     environment:
-      POSTGRES_DB: car_rental
-      POSTGRES_USER: car_rental
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-car_rental_dev_password}"
+      POSTGRES_DB: "${POSTGRES_DB:?Set POSTGRES_DB in .env}"
+      POSTGRES_USER: "${POSTGRES_USER:?Set POSTGRES_USER in .env}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U car_rental -d car_rental"]
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 5s
       retries: 10
@@ -23,17 +23,39 @@ services:
     restart: unless-stopped
     environment:
       PGHOST: db
-      PGDATABASE: car_rental
-      PGUSER: car_rental
-      PGPASSWORD: "${POSTGRES_PASSWORD:-car_rental_dev_password}"
-      SECRET_KEY: "${SECRET_KEY:-}"
-      SEED_DEMO: "true"
+      PGDATABASE: "${POSTGRES_DB:?Set POSTGRES_DB in .env}"
+      PGUSER: "${POSTGRES_USER:?Set POSTGRES_USER in .env}"
+      PGPASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+      SECRET_KEY: "${SECRET_KEY:?Set SECRET_KEY in .env}"
+      SECURE_COOKIES: "${SECURE_COOKIES:-false}"
+      ADMIN_NAME: "${ADMIN_NAME:?Set ADMIN_NAME in .env}"
+      ADMIN_EMAIL: "${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}"
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}"
+      CUSTOMER1_NAME: "${CUSTOMER1_NAME:?Set CUSTOMER1_NAME in .env}"
+      CUSTOMER1_EMAIL: "${CUSTOMER1_EMAIL:?Set CUSTOMER1_EMAIL in .env}"
+      CUSTOMER1_PASSWORD: "${CUSTOMER1_PASSWORD:?Set CUSTOMER1_PASSWORD in .env}"
+      CUSTOMER2_NAME: "${CUSTOMER2_NAME:?Set CUSTOMER2_NAME in .env}"
+      CUSTOMER2_EMAIL: "${CUSTOMER2_EMAIL:?Set CUSTOMER2_EMAIL in .env}"
+      CUSTOMER2_PASSWORD: "${CUSTOMER2_PASSWORD:?Set CUSTOMER2_PASSWORD in .env}"
       FLASK_DEBUG: "false"
     depends_on:
       db:
         condition: service_healthy
     ports:
       - "127.0.0.1:5001:5001"
+    networks:
+      - rental_net
+
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:latest
+    container_name: car-rental-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: "${CLOUDFLARE_TUNNEL_TOKEN:-}"
+    depends_on:
+      - web
     networks:
       - rental_net
 

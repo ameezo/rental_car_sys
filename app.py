@@ -15,12 +15,11 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 app.config.update(
-    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+    SECRET_KEY=os.environ["SECRET_KEY"],
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.getenv("SECURE_COOKIES", "false").lower() == "true",
 )
 DATABASE_URL = os.getenv("DATABASE_URL", "")
-SEED_DEMO = os.getenv("SEED_DEMO", "true").lower() == "true"
 
 
 @app.template_global()
@@ -108,18 +107,21 @@ def initialize_database():
         cursor.execute("SELECT to_regclass('public.cars') IS NULL AS first_run")
         first_run = cursor.fetchone()["first_run"]
         cursor.execute(schema)
+        seed_users(cursor)
         if first_run:
-            seed_data(cursor)
+            seed_cars(cursor)
 
 
-def seed_data(cursor):
-    # Only populate a new database. Restarting must not restore deleted cars.
-    users = [
-        ("System Administrator", "admin@security.com", "admin123", "admin"),
-        ("Lina Haddad", "lina@security.com", "lina123", "customer"),
-        ("Rayan Saleh", "rayan@security.com", "rayan123", "customer"),
-    ]
-    for full_name, email, password, role in (users if SEED_DEMO else []):
+def seed_users(cursor):
+    accounts = (("ADMIN", "admin"), ("CUSTOMER1", "customer"), ("CUSTOMER2", "customer"))
+    emails = set()
+    for prefix, role in accounts:
+        full_name = os.environ[f"{prefix}_NAME"].strip()
+        email = os.environ[f"{prefix}_EMAIL"].strip().lower()
+        password = os.environ[f"{prefix}_PASSWORD"]
+        if not full_name or "@" not in email or email in emails or not password:
+            raise ValueError(f"Check {prefix} settings in .env. Each account needs a unique email.")
+        emails.add(email)
         cursor.execute(
             """
             INSERT INTO users (full_name, email, password_hash, role)
@@ -129,6 +131,8 @@ def seed_data(cursor):
             (full_name, email, generate_password_hash(password), role),
         )
 
+
+def seed_cars(cursor):
     cars = [
         ("Toyota", "Corolla", 2024, "Economy", 28, "Amman Downtown", "blue"),
         ("Hyundai", "Tucson", 2023, "SUV", 46, "Amman Airport", "orange"),
@@ -149,7 +153,7 @@ def seed_data(cursor):
 @click.option("--email", prompt=True)
 @click.password_option()
 def create_admin(email, password):
-    """Create the initial administrator on a server without demo accounts."""
+    """Create an additional administrator."""
     email = email.strip().lower()
     if "@" not in email or len(email) > 160 or len(password) < 12:
         raise click.ClickException("Enter a valid email and a password of at least 12 characters.")
