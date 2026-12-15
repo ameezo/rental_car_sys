@@ -1,5 +1,41 @@
 {% extends "base.html" %}
 {% block title %}Book {{ car.make }} {{ car.model }}{% endblock %}
 {% block content %}
-<section class="form-page"><a class="back-link" href="{{ url_for('cars') }}">← Back to cars</a><div class="booking-layout"><div><div class="car-image large {{ car.image_color }}"><span class="car-badge">{{ car.category }}</span><div class="car-art"><div class="car-roof"></div><div class="car-body"></div><i></i><i></i></div><small>{{ car.location }}</small></div><div class="booking-copy"><span class="section-kicker">{{ car.year }} · {{ car.category }}</span><h1>{{ car.make }} {{ car.model }}</h1><p>Comfortable, clean, and ready for your next route. Pick your dates to reserve it.</p><div class="price-line"><strong>{{ '%.0f'|format(car.daily_rate) }} JD</strong><span>per day · no hidden fees</span></div></div></div><div class="auth-card booking-form-card"><div class="card-heading"><span class="section-kicker">Reservation details</span><h2>Choose your dates</h2><p>Your booking total is calculated automatically.</p></div><form method="post" class="form-stack" data-booking-form data-rate="{{ car.daily_rate }}"><label>Pick-up date<input type="date" name="start_date" min="{{ today.isoformat() }}" required></label><label>Return date<input type="date" name="end_date" min="{{ today.isoformat() }}" required></label><div class="estimate"><span>Estimated total</span><strong data-estimate>—</strong></div><button class="button primary full-width" type="submit">Reserve {{ car.make }} <span>→</span></button></form></div></div></section>
+<section class="form-page">
+  <a class="back-link" href="{{ url_for('cars') }}">← Back to cars</a>
+  <div class="booking-layout">
+    <div>
+      <div class="car-image large {{ car.image_color }}">
+        <span class="car-badge">{{ car.category }}</span>
+        <div class="car-art"><div class="car-roof"></div><div class="car-body"></div><i></i><i></i></div>
+        <small>{{ car.location }}</small>
+      </div>
+      <div class="booking-copy">
+        <span class="section-kicker">{{ car.year }} · {{ car.category }}</span>
+        <h1>{{ car.make }} {{ car.model }}</h1>
+        <p>Pick up your vehicle at {{ car.location }}.</p>
+        <div class="price-line"><strong>{{ '%.2f'|format(car.daily_rate) }} JD</strong><span>per day</span></div>
+      </div>
+    </div>
+    <div class="auth-card booking-form-card">
+      {% if car.status == 'available' %}
+        <div class="card-heading">
+          <span class="section-kicker">Reservation details</span>
+          <h2>Choose your dates</h2>
+          <p>The rental price includes both the pick-up and return dates. A same-day rental costs one day’s rate.</p>
+        </div>
+        <form method="post" class="form-stack" data-booking-form data-rate="{{ car.daily_rate }}">
+          {% include "_csrf.html" %}
+          <label>Pick-up date<input type="date" name="start_date" min="{{ today.isoformat() }}" required></label>
+          <label>Return date<input type="date" name="end_date" min="{{ today.isoformat() }}" required></label>
+          <div class="estimate"><span>Estimated total</span><strong data-estimate aria-live="polite">—</strong></div>
+          <button class="button primary full-width" type="submit">Reserve {{ car.make }} <span>→</span></button>
+        </form>
+      {% else %}
+        <h2>This vehicle is unavailable.</h2>
+        <a class="button soft" href="{{ url_for('cars') }}">Choose another car</a>
+      {% endif %}
+    </div>
+  </div>
+</section>
 {% endblock %}

@@ -1,40 +1,62 @@
 import os
+import secrets
 import time
+from contextlib import closing, contextmanager
 from datetime import date
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 
+import click
 import psycopg2
 import psycopg2.extras
-from flask import Flask, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.getenv("SECRET_KEY", "local-development-secret")
-DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql://car_rental:car_rental_dev_password@localhost:5432/car_rental",
+app.config.update(
+    SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("SECURE_COOKIES", "false").lower() == "true",
 )
-VULNERABLE_LOGIN = os.getenv("VULNERABLE_LOGIN", "true").lower() == "true"
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+SEED_DEMO = os.getenv("SEED_DEMO", "true").lower() == "true"
+
+
+@app.template_global()
+def csrf_token():
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return session["csrf_token"]
+
+
+@app.before_request
+def protect_forms():
+    if request.method == "POST":
+        token = request.form.get("csrf_token", "")
+        if not token.isascii() or not token or not secrets.compare_digest(token, session.get("csrf_token", "")):
+            abort(400, "This form expired. Reload the page and try again.")
 
 
 def connect_db():
-    """Open one short-lived connection for a request or database operation."""
+    """Use DATABASE_URL if supplied, otherwise use the PostgreSQL PG* settings."""
     return psycopg2.connect(DATABASE_URL, cursor_factory=psycopg2.extras.RealDictCursor)
 
 
-def execute(query, params=None, *, fetchone=False, fetchall=False, commit=False):
-    """Small database helper so the SQL stays visible to students."""
-    connection = connect_db()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(query, params)
-            result = cursor.fetchone() if fetchone else cursor.fetchall() if fetchall else None
-        if commit:
-            connection.commit()
-        return result
-    finally:
-        connection.close()
+@contextmanager
+def transaction():
+    with closing(connect_db()) as connection:
+        with connection, connection.cursor() as cursor:
+            yield cursor
+
+
+def execute(query, params=None, *, fetchone=False, fetchall=False):
+    with transaction() as cursor:
+        cursor.execute(query, params)
+        if fetchone:
+            return cursor.fetchone()
+        if fetchall:
+            return cursor.fetchall()
 
 
 def initialize_database():
@@ -81,41 +103,30 @@ def initialize_database():
         status VARCHAR(20) NOT NULL DEFAULT 'paid',
         paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
-
-    CREATE TABLE IF NOT EXISTS audit_logs (
-        id SERIAL PRIMARY KEY,
-        actor_id INTEGER REFERENCES users(id),
-        action VARCHAR(160) NOT NULL,
-        details TEXT,
-        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-    );
     """
-    connection = connect_db()
-    try:
-        with connection.cursor() as cursor:
-            cursor.execute(schema)
-        connection.commit()
-    finally:
-        connection.close()
-
-    seed_data()
+    with transaction() as cursor:
+        cursor.execute("SELECT to_regclass('public.cars') IS NULL AS first_run")
+        first_run = cursor.fetchone()["first_run"]
+        cursor.execute(schema)
+        if first_run:
+            seed_data(cursor)
 
 
-def seed_data():
+def seed_data(cursor):
+    # Only populate a new database. Restarting must not restore deleted cars.
     users = [
         ("System Administrator", "admin@security.com", "admin123", "admin"),
         ("Lina Haddad", "lina@security.com", "lina123", "customer"),
         ("Rayan Saleh", "rayan@security.com", "rayan123", "customer"),
     ]
-    for full_name, email, password, role in users:
-        execute(
+    for full_name, email, password, role in (users if SEED_DEMO else []):
+        cursor.execute(
             """
             INSERT INTO users (full_name, email, password_hash, role)
             VALUES (%s, %s, %s, %s)
             ON CONFLICT (email) DO NOTHING
             """,
             (full_name, email, generate_password_hash(password), role),
-            commit=True,
         )
 
     cars = [
@@ -125,21 +136,31 @@ def seed_data():
         ("Tesla", "Model 3", 2024, "Electric", 75, "Amman Downtown", "purple"),
         ("Honda", "Civic", 2022, "Comfort", 34, "Aqaba Branch", "red"),
     ]
-    for car in cars:
-        exists = execute(
-            "SELECT id FROM cars WHERE make = %s AND model = %s AND year = %s",
-            car[:3],
-            fetchone=True,
+    cursor.executemany(
+        """
+        INSERT INTO cars (make, model, year, category, daily_rate, location, image_color)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        cars,
+    )
+
+
+@app.cli.command("create-admin")
+@click.option("--email", prompt=True)
+@click.password_option()
+def create_admin(email, password):
+    """Create the initial administrator on a server without demo accounts."""
+    email = email.strip().lower()
+    if "@" not in email or len(email) > 160 or len(password) < 12:
+        raise click.ClickException("Enter a valid email and a password of at least 12 characters.")
+    try:
+        execute(
+            "INSERT INTO users (full_name, email, password_hash, role) VALUES (%s, %s, %s, 'admin')",
+            ("System Administrator", email, generate_password_hash(password)),
         )
-        if not exists:
-            execute(
-                """
-                INSERT INTO cars (make, model, year, category, daily_rate, location, image_color)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                """,
-                car,
-                commit=True,
-            )
+    except psycopg2.errors.UniqueViolation:
+        raise click.ClickException("That address already has an account. Use a different email.") from None
+    click.echo("Administrator created.")
 
 
 def wait_for_database():
@@ -156,25 +177,20 @@ def wait_for_database():
 def current_user():
     if "user_id" not in session:
         return None
-    return execute("SELECT * FROM users WHERE id = %s", (session["user_id"],), fetchone=True)
+    if "user" not in g:
+        g.user = execute(
+            "SELECT id, full_name, email, role FROM users WHERE id = %s AND status = 'active'",
+            (session["user_id"],),
+            fetchone=True,
+        )
+        if not g.user:
+            session.clear()
+    return g.user
 
 
 @app.context_processor
 def inject_globals():
-    return {
-        "current_user": current_user(),
-        "vulnerable_login": VULNERABLE_LOGIN,
-        "today": date.today(),
-    }
-
-
-def log_action(action, details=""):
-    actor_id = session.get("user_id")
-    execute(
-        "INSERT INTO audit_logs (actor_id, action, details) VALUES (%s, %s, %s)",
-        (actor_id, action, details),
-        commit=True,
-    )
+    return {"current_user": current_user(), "today": date.today()}
 
 
 def login_required(view):
@@ -213,37 +229,21 @@ def login():
         email = request.form.get("email", "").strip()
         password = request.form.get("password", "")
 
-        if VULNERABLE_LOGIN:
-            # SECURITY LAB: deliberately unsafe string interpolation. With
-            # email `admin' --`, PostgreSQL comments out the password clause.
-            query = (
-                "SELECT * FROM users "
-                f"WHERE email = '{email}' AND password_hash = '{password}' "
-                "AND status = 'active' LIMIT 1"
-            )
-            try:
-                user = execute(query, fetchone=True)
-            except psycopg2.Error:
-                user = None
-        else:
-            user = execute(
-                """
-                SELECT * FROM users
-                WHERE email = %s AND status = 'active'
-                LIMIT 1
-                """,
-                (email,),
-                fetchone=True,
-            )
-            if user and not check_password_hash(user["password_hash"], password):
-                user = None
+        user = execute(
+            "SELECT id, password_hash FROM users WHERE email = %s AND status = 'active'",
+            (email.lower(),),
+            fetchone=True,
+        )
+        if user and not check_password_hash(user["password_hash"], password):
+            user = None
 
         if user:
             session.clear()
             session["user_id"] = user["id"]
-            log_action("login", f"Successful login for {user['email']}")
             next_url = request.args.get("next")
-            return redirect(next_url if next_url and next_url.startswith("/") else url_for("dashboard"))
+            if next_url in {url_for("cars"), url_for("dashboard")}:
+                return redirect(next_url)
+            return redirect(url_for("dashboard"))
 
         flash("The email or password was not accepted.", "error")
     return render_template("login.html")
@@ -255,7 +255,7 @@ def register():
         full_name = request.form.get("full_name", "").strip()
         email = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
-        if len(full_name) < 2 or "@" not in email or len(password) < 8:
+        if not 2 <= len(full_name) <= 120 or len(email) > 160 or "@" not in email or len(password) < 8:
             flash("Use a name, a valid email, and a password of at least 8 characters.", "error")
             return render_template("register.html")
         try:
@@ -265,7 +265,6 @@ def register():
                 VALUES (%s, %s, %s, 'customer')
                 """,
                 (full_name, email, generate_password_hash(password)),
-                commit=True,
             )
             flash("Account created. You can now log in.", "success")
             return redirect(url_for("login"))
@@ -276,8 +275,6 @@ def register():
 
 @app.post("/logout")
 def logout():
-    if session.get("user_id"):
-        log_action("logout")
     session.clear()
     return redirect(url_for("index"))
 
@@ -288,7 +285,9 @@ def dashboard():
     user_id = session["user_id"]
     bookings = execute(
         """
-        SELECT b.*, c.make, c.model, c.location
+        SELECT b.*, c.make, c.model, c.location,
+               COALESCE((SELECT SUM(amount) FROM payments
+                         WHERE booking_id = b.id AND status = 'paid'), 0) AS paid_amount
         FROM bookings b JOIN cars c ON c.id = b.car_id
         WHERE b.user_id = %s ORDER BY b.created_at DESC
         """,
@@ -296,20 +295,28 @@ def dashboard():
         fetchall=True,
     )
     active_booking = next((booking for booking in bookings if booking["status"] == "active"), None)
-    paid_total = execute(
-        "SELECT COALESCE(SUM(p.amount), 0) AS total FROM payments p JOIN bookings b ON b.id = p.booking_id WHERE b.user_id = %s",
-        (user_id,),
-        fetchone=True,
-    )["total"]
+    paid_total = sum(booking["paid_amount"] for booking in bookings)
     outstanding = sum(
-        booking["total_amount"] for booking in bookings if booking["status"] == "active"
-    ) - paid_total
+        max(booking["total_amount"] - booking["paid_amount"], 0)
+        for booking in bookings if booking["status"] == "active"
+    )
+    available_by_city = dict.fromkeys(("Amman", "Irbid", "Aqaba"), 0)
+    locations = execute(
+        "SELECT location, COUNT(*) AS n FROM cars WHERE status = 'available' GROUP BY location ORDER BY location",
+        fetchall=True,
+    )
+    for row in locations:
+        location = row["location"]
+        city = location.split(maxsplit=1)[0].title()
+        key = city if city in ("Amman", "Irbid", "Aqaba") else location
+        available_by_city[key] = available_by_city.get(key, 0) + row["n"]
     return render_template(
         "dashboard.html",
         bookings=bookings,
         active_booking=active_booking,
         paid_total=paid_total,
-        outstanding=max(outstanding, 0),
+        outstanding=outstanding,
+        available_by_city=available_by_city,
     )
 
 
@@ -346,21 +353,27 @@ def book_car(car_id):
         if start_date < date.today() or end_date < start_date:
             flash("The rental dates are not valid.", "error")
             return render_template("book.html", car=car)
-        if car["status"] != "available":
-            flash("That vehicle is no longer available.", "error")
-            return redirect(url_for("cars"))
         days = (end_date - start_date).days + 1
         total = days * car["daily_rate"]
-        execute(
-            """
-            INSERT INTO bookings (user_id, car_id, start_date, end_date, total_amount)
-            VALUES (%s, %s, %s, %s, %s)
-            """,
-            (session["user_id"], car_id, start_date, end_date, total),
-            commit=True,
-        )
-        execute("UPDATE cars SET status = 'reserved' WHERE id = %s", (car_id,), commit=True)
-        log_action("create_booking", f"Booked {car['make']} {car['model']}")
+        if total > Decimal("99999999.99"):
+            flash("The rental total is too high. Choose a shorter period.", "error")
+            return render_template("book.html", car=car)
+        with transaction() as cursor:
+            # A competing reservation or maintenance change can win after the form loads.
+            cursor.execute(
+                "UPDATE cars SET status = 'reserved' WHERE id = %s AND status = 'available'",
+                (car_id,),
+            )
+            if not cursor.rowcount:
+                flash("That vehicle is no longer available.", "error")
+                return redirect(url_for("cars"))
+            cursor.execute(
+                """
+                INSERT INTO bookings (user_id, car_id, start_date, end_date, total_amount)
+                VALUES (%s, %s, %s, %s, %s)
+                """,
+                (session["user_id"], car_id, start_date, end_date, total),
+            )
         flash("Booking created. You can complete its payment from the dashboard.", "success")
         return redirect(url_for("dashboard"))
     return render_template("book.html", car=car)
@@ -369,17 +382,19 @@ def book_car(car_id):
 @app.post("/bookings/<int:booking_id>/cancel")
 @login_required
 def cancel_booking(booking_id):
-    booking = execute(
-        "SELECT * FROM bookings WHERE id = %s AND user_id = %s",
-        (booking_id, session["user_id"]),
-        fetchone=True,
-    )
-    if not booking or booking["status"] != "active":
-        flash("That booking is not available for cancellation.", "error")
-        return redirect(url_for("dashboard"))
-    execute("UPDATE bookings SET status = 'cancelled' WHERE id = %s", (booking_id,), commit=True)
-    execute("UPDATE cars SET status = 'available' WHERE id = %s", (booking["car_id"],), commit=True)
-    log_action("cancel_booking", f"Cancelled booking #{booking_id}")
+    with transaction() as cursor:
+        cursor.execute(
+            """
+            UPDATE bookings SET status = 'cancelled'
+            WHERE id = %s AND user_id = %s AND status = 'active' RETURNING car_id
+            """,
+            (booking_id, session["user_id"]),
+        )
+        booking = cursor.fetchone()
+        if not booking:
+            flash("That booking is not available for cancellation.", "error")
+            return redirect(url_for("dashboard"))
+        cursor.execute("UPDATE cars SET status = 'available' WHERE id = %s", (booking["car_id"],))
     flash("Booking cancelled and the vehicle is available again.", "success")
     return redirect(url_for("dashboard"))
 
@@ -387,29 +402,36 @@ def cancel_booking(booking_id):
 @app.route("/payments/<int:booking_id>", methods=["GET", "POST"])
 @login_required
 def payment(booking_id):
-    booking = execute(
-        """
-        SELECT b.*, c.make, c.model FROM bookings b JOIN cars c ON c.id = b.car_id
-        WHERE b.id = %s AND b.user_id = %s
-        """,
-        (booking_id, session["user_id"]),
-        fetchone=True,
-    )
-    if not booking:
-        flash("Booking not found.", "error")
-        return redirect(url_for("dashboard"))
-    paid = execute("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE booking_id = %s", (booking_id,), fetchone=True)["total"]
-    remaining = max(booking["total_amount"] - paid, 0)
-    if request.method == "POST" and remaining > 0:
-        method = request.form.get("method", "card")
-        execute(
-            "INSERT INTO payments (booking_id, amount, method) VALUES (%s, %s, %s)",
-            (booking_id, remaining, method),
-            commit=True,
+    with transaction() as cursor:
+        # Serialize payments and cancellations for the same booking before checking the balance.
+        cursor.execute(
+            """
+            SELECT b.*, c.make, c.model FROM bookings b JOIN cars c ON c.id = b.car_id
+            WHERE b.id = %s AND b.user_id = %s AND b.status = 'active'
+            FOR UPDATE OF b
+            """,
+            (booking_id, session["user_id"]),
         )
-        log_action("record_payment", f"Payment for booking #{booking_id}")
-        flash("Payment recorded in the demo ledger.", "success")
-        return redirect(url_for("dashboard"))
+        booking = cursor.fetchone()
+        if not booking:
+            flash("Active booking not found.", "error")
+            return redirect(url_for("dashboard"))
+        cursor.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE booking_id = %s AND status = 'paid'",
+            (booking_id,),
+        )
+        remaining = max(booking["total_amount"] - cursor.fetchone()["total"], 0)
+        if request.method == "POST" and remaining > 0:
+            method = request.form.get("method")
+            if method not in {"card", "cash", "wallet"}:
+                flash("Choose a payment method.", "error")
+                return redirect(url_for("payment", booking_id=booking_id))
+            cursor.execute(
+                "INSERT INTO payments (booking_id, amount, method) VALUES (%s, %s, %s)",
+                (booking_id, remaining, method),
+            )
+            flash("Payment recorded in the demo ledger.", "success")
+            return redirect(url_for("dashboard"))
     return render_template("payment.html", booking=booking, remaining=remaining)
 
 
@@ -420,7 +442,7 @@ def admin_dashboard():
         "users": execute("SELECT COUNT(*) AS count FROM users", fetchone=True)["count"],
         "cars": execute("SELECT COUNT(*) AS count FROM cars", fetchone=True)["count"],
         "active_bookings": execute("SELECT COUNT(*) AS count FROM bookings WHERE status = 'active'", fetchone=True)["count"],
-        "revenue": execute("SELECT COALESCE(SUM(amount), 0) AS total FROM payments", fetchone=True)["total"],
+        "revenue": execute("SELECT COALESCE(SUM(amount), 0) AS total FROM payments WHERE status = 'paid'", fetchone=True)["total"],
     }
     recent_bookings = execute(
         """
@@ -436,7 +458,7 @@ def admin_dashboard():
 @app.route("/admin/users")
 @admin_required
 def admin_users():
-    users = execute("SELECT * FROM users ORDER BY created_at DESC", fetchall=True)
+    users = execute("SELECT id, full_name, email, role, status, created_at FROM users ORDER BY created_at DESC", fetchall=True)
     return render_template("admin/users.html", users=users)
 
 
@@ -449,9 +471,7 @@ def admin_toggle_user(user_id):
     execute(
         "UPDATE users SET status = CASE WHEN status = 'active' THEN 'suspended' ELSE 'active' END WHERE id = %s",
         (user_id,),
-        commit=True,
     )
-    log_action("toggle_user_status", f"Changed user #{user_id}")
     return redirect(url_for("admin_users"))
 
 
@@ -464,9 +484,7 @@ def admin_toggle_role(user_id):
     execute(
         "UPDATE users SET role = CASE WHEN role = 'admin' THEN 'customer' ELSE 'admin' END WHERE id = %s",
         (user_id,),
-        commit=True,
     )
-    log_action("toggle_user_role", f"Changed role for user #{user_id}")
     return redirect(url_for("admin_users"))
 
 
@@ -480,12 +498,16 @@ def admin_cars():
 @app.post("/admin/cars/<int:car_id>/toggle")
 @admin_required
 def admin_toggle_car(car_id):
-    execute(
-        "UPDATE cars SET status = CASE WHEN status = 'maintenance' THEN 'available' ELSE 'maintenance' END WHERE id = %s",
+    updated = execute(
+        """
+        UPDATE cars SET status = CASE WHEN status = 'maintenance' THEN 'available' ELSE 'maintenance' END
+        WHERE id = %s AND status IN ('available', 'maintenance') RETURNING id
+        """,
         (car_id,),
-        commit=True,
+        fetchone=True,
     )
-    log_action("toggle_car_status", f"Changed car #{car_id}")
+    if not updated:
+        flash("Only available cars can enter maintenance. Check the fleet status.", "error")
     return redirect(url_for("admin_cars"))
 
 
@@ -501,10 +523,15 @@ def admin_add_car():
     }
     try:
         year = int(request.form.get("year", "0"))
-        daily_rate = float(request.form.get("daily_rate", "0"))
-    except ValueError:
-        year, daily_rate = 0, 0
-    if not all(fields.values()) or year < 2000 or daily_rate <= 0:
+        daily_rate = Decimal(request.form.get("daily_rate", "0"))
+    except (ValueError, InvalidOperation):
+        year, daily_rate = 0, Decimal(0)
+    if (
+        not all(fields.values()) or any(len(value) > 80 for value in fields.values())
+        or len(fields["category"]) > 40 or fields["image_color"] not in {"blue", "orange", "green", "purple", "red"}
+        or not 2000 <= year <= 9999 or not daily_rate.is_finite()
+        or not 1 <= daily_rate <= Decimal("99999999.99") or daily_rate != round(daily_rate, 2)
+    ):
         flash("Complete every vehicle field with a valid year and daily rate.", "error")
         return redirect(url_for("admin_cars"))
     execute(
@@ -513,9 +540,7 @@ def admin_add_car():
         VALUES (%s, %s, %s, %s, %s, %s, %s)
         """,
         (fields["make"], fields["model"], year, fields["category"], daily_rate, fields["location"], fields["image_color"]),
-        commit=True,
     )
-    log_action("add_car", f"Added {fields['make']} {fields['model']}")
     flash("Vehicle added to the fleet.", "success")
     return redirect(url_for("admin_cars"))
 
@@ -524,32 +549,11 @@ def admin_add_car():
 @admin_required
 def admin_delete_car(car_id):
     try:
-        execute("DELETE FROM cars WHERE id = %s", (car_id,), commit=True)
-        log_action("delete_car", f"Deleted car #{car_id}")
+        execute("DELETE FROM cars WHERE id = %s", (car_id,))
         flash("Vehicle deleted from the fleet.", "success")
     except psycopg2.errors.ForeignKeyViolation:
-        flash("This vehicle has booking history and cannot be deleted. Put it into maintenance instead.", "error")
+        flash("This vehicle has booking history and cannot be deleted. Only unreserved cars can enter maintenance.", "error")
     return redirect(url_for("admin_cars"))
-
-
-@app.route("/admin/logs")
-@admin_required
-def admin_logs():
-    logs = execute(
-        """
-        SELECT l.*, COALESCE(u.full_name, 'System') AS actor_name
-        FROM audit_logs l LEFT JOIN users u ON u.id = l.actor_id
-        ORDER BY l.created_at DESC LIMIT 100
-        """,
-        fetchall=True,
-    )
-    return render_template("admin/logs.html", logs=logs)
-
-
-@app.route("/security-lab")
-@login_required
-def security_lab():
-    return render_template("security_lab.html")
 
 
 if __name__ == "__main__":

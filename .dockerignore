@@ -1,5 +1,6 @@
-__pycache__/
-*.pyc
-.git/
-.venv/
-instance/
+*
+!app.py
+!wsgi.py
+!requirements.txt
+!templates/
+!static/

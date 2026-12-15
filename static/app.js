@@ -11,25 +11,19 @@ document.addEventListener("DOMContentLoaded", () => {
   const start = bookingForm.querySelector("[name=start_date]");
   const end = bookingForm.querySelector("[name=end_date]");
   const estimate = bookingForm.querySelector("[data-estimate]");
-  const rate = Number(bookingForm.dataset.rate);
-  const today = new Date().toISOString().slice(0, 10);
-  start.min = today;
-  end.min = today;
+  const rateInCents = Math.round(Number(bookingForm.dataset.rate) * 100);
 
   const updateEstimate = () => {
-    if (!start.value || !end.value || end.value < start.value) {
+    end.min = start.value || start.min;
+    if (!start.validity.valid || !end.validity.valid) {
       estimate.textContent = "—";
       return;
     }
-    const days = Math.floor(
-      (new Date(`${end.value}T00:00:00`) - new Date(`${start.value}T00:00:00`)) / 86400000
-    ) + 1;
-    estimate.textContent = `${(days * rate).toFixed(2)} JD`;
+    // Date inputs use UTC midnight, so daylight saving cannot shorten a rental.
+    const days = (end.valueAsNumber - start.valueAsNumber) / 86400000 + 1;
+    estimate.textContent = `${(days * rateInCents / 100).toFixed(2)} JD`;
   };
 
-  start.addEventListener("change", () => {
-    end.min = start.value;
-    updateEstimate();
-  });
-  end.addEventListener("change", updateEstimate);
+  bookingForm.addEventListener("input", updateEstimate);
+  updateEstimate();
 });

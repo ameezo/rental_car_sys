@@ -2,3 +2,6 @@
 __pycache__/
 *.pyc
 .DS_Store
+phase2/
+tech.md
+cookies.txt

@@ -1,22 +1,16 @@
-customer can do :
-1. dash board (usecases : view balance , account information , rental history  , current status , view the map)
-2. view available cars
-3. book a car
-4. cancel booking
-5. login / register
-6. do payment
+# RoadReady use cases
 
-admin : (the first admin credentials is predefined by the developer and documented in README.md)
-1. view operational dashboard and revenue
-2. view, suspend, and reactivate users
-3. grant or remove admin permissions from users
-4. add / delete / change status to the car
-5. view logs and security-lab notes
+| Who | Action | Expected result |
+| --- | --- | --- |
+| Visitor | Register and log in | The new account has the customer role. Browsing cars requires login. |
+| Customer | Filter the fleet and choose rental dates | The estimate includes both dates. Only an available vehicle can be reserved. |
+| Customer | Reserve a car | The car becomes reserved and the amount appears on the personal dashboard. |
+| Customer | Record a demo payment | The booking balance reaches zero and recorded revenue increases once. |
+| Customer | Cancel an active booking | The car becomes available. The booking and any payment remain in history. |
+| Administrator | Review the control center | Counts, gross demo payments and recent bookings reflect the current records. |
+| Administrator | Suspend or reactivate another user | A suspended user loses access on the next protected request. |
+| Administrator | Change another user's role | Their admin access changes on the next request. |
+| Administrator | Add a vehicle and change its maintenance status | Availability updates in the fleet and on the dashboard. Reserved vehicles cannot enter maintenance. |
+| Administrator | Delete a vehicle | Deletion succeeds only when no booking references it. |
 
-## Recommended scope decisions
-
-- Enforce login before browsing or booking, keeping authorization easy to demonstrate.
-- Keep only two seeded customers and one seeded administrator; registration remains available for testing.
-- Treat payment as a demo ledger rather than integrating real financial services.
-- Show a simple branch/location map rather than adding a mapping provider dependency.
-- Keep the SQL injection weakness behind the `VULNERABLE_LOGIN` environment flag so it can be fixed quickly for the secure demonstration.
+Administrators also have the customer features for their own accounts. See the [walkthrough](README.md#customer-walkthrough) for a manual test sequence.

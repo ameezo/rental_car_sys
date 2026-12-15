@@ -22,7 +22,10 @@
       <div class="user-menu">
         <span class="avatar">{{ current_user.full_name[0] }}</span>
         <span class="user-name">{{ current_user.full_name }}</span>
-        <form method="post" action="{{ url_for('logout') }}"><button class="link-button" type="submit">Log out</button></form>
+        <form method="post" action="{{ url_for('logout') }}">
+          {% include "_csrf.html" %}
+          <button class="link-button" type="submit">Log out</button>
+        </form>
       </div>
       {% else %}
       <nav class="main-nav"><a href="{{ url_for('login') }}">Log in</a><a class="nav-cta" href="{{ url_for('register') }}">Create account</a></nav>
