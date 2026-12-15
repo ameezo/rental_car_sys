@@ -58,6 +58,13 @@ def execute(query, params=None, *, fetchone=False, fetchall=False):
             return cursor.fetchall()
 
 
+def log_action(cursor, action, details=""):
+    cursor.execute(
+        "INSERT INTO audit_logs (actor_id, action, details) VALUES (%s, %s, %s)",
+        (session["user_id"], action, details),
+    )
+
+
 def initialize_database():
     schema = """
     CREATE TABLE IF NOT EXISTS users (
@@ -101,6 +108,14 @@ def initialize_database():
         method VARCHAR(30) NOT NULL,
         status VARCHAR(20) NOT NULL DEFAULT 'paid',
         paid_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_logs (
+        id SERIAL PRIMARY KEY,
+        actor_id INTEGER REFERENCES users(id),
+        action VARCHAR(160) NOT NULL,
+        details TEXT,
+        created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
     """
     with transaction() as cursor:
@@ -244,6 +259,8 @@ def login():
         if user:
             session.clear()
             session["user_id"] = user["id"]
+            with transaction() as cursor:
+                log_action(cursor, "login")
             next_url = request.args.get("next")
             if next_url in {url_for("cars"), url_for("dashboard")}:
                 return redirect(next_url)
@@ -279,6 +296,9 @@ def register():
 
 @app.post("/logout")
 def logout():
+    if current_user():
+        with transaction() as cursor:
+            log_action(cursor, "logout")
     session.clear()
     return redirect(url_for("index"))
 
@@ -374,10 +394,12 @@ def book_car(car_id):
             cursor.execute(
                 """
                 INSERT INTO bookings (user_id, car_id, start_date, end_date, total_amount)
-                VALUES (%s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s) RETURNING id
                 """,
                 (session["user_id"], car_id, start_date, end_date, total),
             )
+            booking_id = cursor.fetchone()["id"]
+            log_action(cursor, "create_booking", f"Booking #{booking_id} · Car #{car_id}")
         flash("Booking created. You can complete its payment from the dashboard.", "success")
         return redirect(url_for("dashboard"))
     return render_template("book.html", car=car)
@@ -399,6 +421,7 @@ def cancel_booking(booking_id):
             flash("That booking is not available for cancellation.", "error")
             return redirect(url_for("dashboard"))
         cursor.execute("UPDATE cars SET status = 'available' WHERE id = %s", (booking["car_id"],))
+        log_action(cursor, "cancel_booking", f"Booking #{booking_id}")
     flash("Booking cancelled and the vehicle is available again.", "success")
     return redirect(url_for("dashboard"))
 
@@ -434,6 +457,7 @@ def payment(booking_id):
                 "INSERT INTO payments (booking_id, amount, method) VALUES (%s, %s, %s)",
                 (booking_id, remaining, method),
             )
+            log_action(cursor, "record_payment", f"Booking #{booking_id} · {remaining:.2f} JD")
             flash("Payment recorded in the demo ledger.", "success")
             return redirect(url_for("dashboard"))
     return render_template("payment.html", booking=booking, remaining=remaining)
@@ -459,6 +483,20 @@ def admin_dashboard():
     return render_template("admin/dashboard.html", stats=stats, recent_bookings=recent_bookings)
 
 
+@app.get("/admin/logs")
+@admin_required
+def admin_logs():
+    logs = execute(
+        """
+        SELECT l.created_at, l.action, l.details, u.full_name, l.actor_id
+        FROM audit_logs l LEFT JOIN users u ON u.id = l.actor_id
+        ORDER BY l.id DESC LIMIT 100
+        """,
+        fetchall=True,
+    )
+    return render_template("admin/logs.html", logs=logs)
+
+
 @app.route("/admin/users")
 @admin_required
 def admin_users():
@@ -472,10 +510,14 @@ def admin_toggle_user(user_id):
     if user_id == session["user_id"]:
         flash("You cannot deactivate your own admin account.", "error")
         return redirect(url_for("admin_users"))
-    execute(
-        "UPDATE users SET status = CASE WHEN status = 'active' THEN 'suspended' ELSE 'active' END WHERE id = %s",
-        (user_id,),
-    )
+    with transaction() as cursor:
+        cursor.execute(
+            "UPDATE users SET status = CASE WHEN status = 'active' THEN 'suspended' ELSE 'active' END WHERE id = %s RETURNING status",
+            (user_id,),
+        )
+        updated = cursor.fetchone()
+        if updated:
+            log_action(cursor, "toggle_user_status", f"User #{user_id} · {updated['status']}")
     return redirect(url_for("admin_users"))
 
 
@@ -485,10 +527,14 @@ def admin_toggle_role(user_id):
     if user_id == session["user_id"]:
         flash("You cannot change your own administrator role.", "error")
         return redirect(url_for("admin_users"))
-    execute(
-        "UPDATE users SET role = CASE WHEN role = 'admin' THEN 'customer' ELSE 'admin' END WHERE id = %s",
-        (user_id,),
-    )
+    with transaction() as cursor:
+        cursor.execute(
+            "UPDATE users SET role = CASE WHEN role = 'admin' THEN 'customer' ELSE 'admin' END WHERE id = %s RETURNING role",
+            (user_id,),
+        )
+        updated = cursor.fetchone()
+        if updated:
+            log_action(cursor, "toggle_user_role", f"User #{user_id} · {updated['role']}")
     return redirect(url_for("admin_users"))
 
 
@@ -502,14 +548,17 @@ def admin_cars():
 @app.post("/admin/cars/<int:car_id>/toggle")
 @admin_required
 def admin_toggle_car(car_id):
-    updated = execute(
-        """
-        UPDATE cars SET status = CASE WHEN status = 'maintenance' THEN 'available' ELSE 'maintenance' END
-        WHERE id = %s AND status IN ('available', 'maintenance') RETURNING id
-        """,
-        (car_id,),
-        fetchone=True,
-    )
+    with transaction() as cursor:
+        cursor.execute(
+            """
+            UPDATE cars SET status = CASE WHEN status = 'maintenance' THEN 'available' ELSE 'maintenance' END
+            WHERE id = %s AND status IN ('available', 'maintenance') RETURNING status
+            """,
+            (car_id,),
+        )
+        updated = cursor.fetchone()
+        if updated:
+            log_action(cursor, "toggle_car_status", f"Car #{car_id} · {updated['status']}")
     if not updated:
         flash("Only available cars can enter maintenance. Check the fleet status.", "error")
     return redirect(url_for("admin_cars"))
@@ -538,13 +587,16 @@ def admin_add_car():
     ):
         flash("Complete every vehicle field with a valid year and daily rate.", "error")
         return redirect(url_for("admin_cars"))
-    execute(
-        """
-        INSERT INTO cars (make, model, year, category, daily_rate, location, image_color)
-        VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """,
-        (fields["make"], fields["model"], year, fields["category"], daily_rate, fields["location"], fields["image_color"]),
-    )
+    with transaction() as cursor:
+        cursor.execute(
+            """
+            INSERT INTO cars (make, model, year, category, daily_rate, location, image_color)
+            VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id
+            """,
+            (fields["make"], fields["model"], year, fields["category"], daily_rate, fields["location"], fields["image_color"]),
+        )
+        car_id = cursor.fetchone()["id"]
+        log_action(cursor, "add_car", f"Car #{car_id} · {fields['make']} {fields['model']}")
     flash("Vehicle added to the fleet.", "success")
     return redirect(url_for("admin_cars"))
 
@@ -553,7 +605,12 @@ def admin_add_car():
 @admin_required
 def admin_delete_car(car_id):
     try:
-        execute("DELETE FROM cars WHERE id = %s", (car_id,))
+        with transaction() as cursor:
+            cursor.execute("DELETE FROM cars WHERE id = %s", (car_id,))
+            if not cursor.rowcount:
+                flash("Vehicle not found.", "error")
+                return redirect(url_for("admin_cars"))
+            log_action(cursor, "delete_car", f"Car #{car_id}")
         flash("Vehicle deleted from the fleet.", "success")
     except psycopg2.errors.ForeignKeyViolation:
         flash("This vehicle has booking history and cannot be deleted. Only unreserved cars can enter maintenance.", "error")

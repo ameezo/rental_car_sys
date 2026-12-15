@@ -51,6 +51,7 @@ A reservation blocks the entire vehicle until cancellation, even for other dates
 
 Log in and select **Admin**. The control center shows user and car counts, active bookings, recorded revenue and the eight most recent bookings.
 
+- **Activity log** shows the latest 100 successful sign-ins, sign-outs, rental actions, payments, fleet changes and account changes.
 - **Users** lets you suspend, reactivate, promote or demote another account. A suspended account loses access on its next protected request. You cannot change your own role or status.
 - **Fleet** lets you add a car, send an available car to maintenance and return it to service. A reserved car stays reserved until cancellation.
 - **Delete** works on a car with no booking history. To test deletion, add a second car and delete it before anyone books it. A cancelled booking still refers to the original car, so PostgreSQL protects that history.

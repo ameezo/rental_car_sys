@@ -5,6 +5,7 @@
 <div class="admin-links">
   <a href="{{ url_for('admin_users') }}">Users <span>→</span></a>
   <a href="{{ url_for('admin_cars') }}">Fleet <span>→</span></a>
+  <a href="{{ url_for('admin_logs') }}">Activity log <span>→</span></a>
 </div>
 <section class="metric-grid admin-metrics"><div class="metric-card"><span>Registered users</span><strong>{{ stats.users }}</strong><small>Customers and admins</small></div><div class="metric-card"><span>Fleet size</span><strong>{{ stats.cars }}</strong><small>Vehicles in the system</small></div><div class="metric-card"><span>Active bookings</span><strong>{{ stats.active_bookings }}</strong><small>Currently reserved</small></div><div class="metric-card accent"><span>Recorded revenue</span><strong>{{ '%.2f'|format(stats.revenue) }} <small>JD</small></strong><small>Demo payments</small></div></section>
 <section class="panel table-panel">

@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Activity log{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div>
+    <a class="back-link" href="{{ url_for('admin_dashboard') }}">← Admin control center</a>
+    <h1>Activity log</h1>
+    <p>Latest 100 events, newest first.</p>
+  </div>
+</section>
+<section class="panel table-panel">
+  <div class="table-scroll">
+    <table>
+      <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Details</th></tr></thead>
+      <tbody>
+        {% for log in logs %}
+        <tr>
+          <td>{{ log.created_at.strftime('%d %b %Y %H:%M:%S') }}</td>
+          <td>{{ log.full_name or 'System' }}{% if log.actor_id %} <small>#{{ log.actor_id }}</small>{% endif %}</td>
+          <td>{{ log.action|replace('_', ' ')|capitalize }}</td>
+          <td>{{ log.details or '—' }}</td>
+        </tr>
+        {% else %}
+        <tr><td class="empty-table" colspan="4">No activity recorded yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
